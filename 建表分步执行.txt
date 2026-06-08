@@ -1,0 +1,119 @@
+CREATE TABLE `myapp_user` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `username` varchar(20) NOT NULL,
+  `password` varchar(20) NOT NULL,
+  `phone` varchar(11) NOT NULL,
+  `isDelete` tinyint(1) NOT NULL DEFAULT '0',
+  `word` varchar(50) NOT NULL,
+  `usertype` int DEFAULT '0',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+CREATE TABLE `myapp_blog` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `title` varchar(40) NOT NULL,
+  `content` longtext NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `authorid_id` bigint NOT NULL,
+  `isdeleted` tinyint(1) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `myapp_blog_authorid_id_470749b4_fk` (`authorid_id`),
+  CONSTRAINT `myapp_blog_authorid_id_470749b4_fk` FOREIGN KEY (`authorid_id`) REFERENCES `myapp_user` (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `myapp_comment` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `userid` int NOT NULL,
+  `content` longtext NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `isdeleted` tinyint(1) NOT NULL,
+  `blogid_id` bigint NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `myapp_comment_blogid_id_592cf1eb_fk` (`blogid_id`),
+  CONSTRAINT `myapp_comment_blogid_id_592cf1eb_fk` FOREIGN KEY (`blogid_id`) REFERENCES `myapp_blog` (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=10 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `myapp_food` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `name` varchar(20) NOT NULL,
+  `price` double NOT NULL,
+  `image` varchar(100) NOT NULL,
+  `sale` int NOT NULL DEFAULT '0',
+  `providor` varchar(20) DEFAULT NULL,
+  `inf` varchar(200) NOT NULL,
+  `rating` decimal(2,1) NOT NULL,
+  `ratenum` int NOT NULL,
+  `saleperson` int NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=21 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `myapp_order` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `num` int NOT NULL,
+  `time` datetime(6) NOT NULL,
+  `comment` varchar(200) NOT NULL,
+  `food_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `address` varchar(100) NOT NULL,
+  `scoretodeliver` decimal(2,1) DEFAULT NULL,
+  `scoretofood` decimal(2,1) DEFAULT NULL,
+  `pos` int NOT NULL DEFAULT '0',
+  `cost` double NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `myapp_order_food_id_da9a8556_fk` (`food_id`),
+  KEY `myapp_order_user_id_98783cea_fk` (`user_id`),
+  CONSTRAINT `myapp_order_food_id_da9a8556_fk` FOREIGN KEY (`food_id`) REFERENCES `myapp_food` (`id`),
+  CONSTRAINT `myapp_order_user_id_98783cea_fk` FOREIGN KEY (`user_id`) REFERENCES `myapp_user` (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- 这里改了一下逻辑，pos0表示初始状态，pos1表示骑手已经接单，pos2表示商家已出餐，pos3表示骑手派送中，pos4表示骑手已经派送完毕顾客收到外卖
+-- pos5表示顾客已经评价，你们的后端只能让pos从0一步步变成4，pos4变成pos5由用户在用户端评价完之后才行
+
+CREATE DEFINER=`root`@`localhost` TRIGGER `trg_after_order_insert` AFTER INSERT ON `myapp_order` FOR EACH ROW BEGIN
+    -- 同步更新 Food 的 saleperson (下单次数) 和 sale (销量/售出总份数)
+    UPDATE myapp_food 
+    SET saleperson = saleperson + 1,
+        sale = sale + NEW.num
+    WHERE id = NEW.food_id;
+    
+    -- 若插入时记录的 pos 恰好是 5，并且相关的两个评分都不为空 (大于0.0)
+    IF NEW.pos = 5 AND NEW.scoretofood > 0 AND NEW.scoretodeliver > 0 THEN
+        UPDATE myapp_food
+        SET 
+            -- 新评分 = (旧评分 * 旧评分次数 + 新增的食物评分) / (旧评分次数 + 1)
+            rating = (rating * ratenum + NEW.scoretofood) / (ratenum + 1),
+            ratenum = ratenum + 1
+        WHERE id = NEW.food_id;
+    END IF;
+END
+
+CREATE DEFINER=`root`@`localhost` TRIGGER `trg_after_order_update` AFTER UPDATE ON `myapp_order` FOR EACH ROW BEGIN
+    -- 只有当 pos 之前不是 5（确保不重复累加），更新后变成 5，且食物评分有值时才更新
+    IF OLD.pos != 5 AND NEW.pos = 5 AND NEW.scoretofood > 0 THEN
+        UPDATE myapp_food
+        SET 
+            -- 算法与插入时的一致：(老平均分 * 评分次数 + 此次给出的分数) / 新评分次数
+            rating = (rating * ratenum + NEW.scoretofood) / (ratenum + 1),
+            ratenum = ratenum + 1
+        WHERE id = NEW.food_id;
+    END IF;
+END
+
+CREATE TABLE `myapp_hotel` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `name` varchar(20) NOT NULL,
+  `addr` varchar(100) NOT NULL,
+  `price_clock` double DEFAULT NULL,
+  `price_day` double DEFAULT NULL,
+  `price_double_clock` double DEFAULT NULL,
+  `price_double_day` double DEFAULT NULL,
+  `price_special` double DEFAULT NULL,
+  `image` varchar(100) NOT NULL,
+  `rating` decimal(2,1) DEFAULT NULL,
+  `inf` varchar(200) NOT NULL,
+  `orders` int NOT NULL,
+  `ratenum` int NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+
